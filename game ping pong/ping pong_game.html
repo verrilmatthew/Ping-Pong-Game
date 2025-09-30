@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <title>Neon Ping Pong — HTML5 Canvas</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root{
+      --bg1:#1a1a2e; /* dark purple/navy */
+      --bg2:#0f3460; /* dark teal */
+      --cyan:#00d9ff; /* paddle + UI */
+      --pink:#ff006e; /* ball */
+      --ui:#ffffff;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;background:linear-gradient(180deg,var(--bg1),var(--bg2));color:#fff;font:16px/1.2 system-ui,-apple-system,Segoe UI,Roboto,Inter,Arial}
+    .page{
+      max-width:1100px;margin:0 auto;padding:16px 12px 28px;
+    }
+    .frame{
+      position:relative;width:100%;aspect-ratio:16/9; /* responsive 16:9 */
+      border-radius:22px;overflow:hidden;
+      box-shadow:0 20px 60px rgba(0,0,0,.35), inset 0 0 40px rgba(255,255,255,.02);
+      background:linear-gradient(180deg,var(--bg1),var(--bg2));
+    }
+    canvas{display:block;width:100%;height:100%}
+    .hud{
+      position:absolute;inset:0;pointer-events:none;display:flex;flex-direction:column;
+    }
+    .topbar{display:flex;justify-content:space-between;gap:8px;padding:10px}
+    .pill{
+      pointer-events:auto;display:inline-flex;align-items:center;gap:.5rem;
+      background:rgba(255,255,255,.06);backdrop-filter:blur(6px);
+      border:1px solid rgba(255,255,255,.2);border-radius:14px;
+      padding:8px 10px;color:#eafcff;box-shadow:0 6px 20px rgba(0,0,0,.18);
+      font-weight:600
+    }
+    .btn{
+      pointer-events:auto;cursor:pointer;border:none;border-radius:12px;
+      padding:10px 12px;font-weight:700;color:#fff;letter-spacing:.2px;
+      background:linear-gradient(180deg,rgba(0,217,255,.18),rgba(0,217,255,.12));
+      border:1px solid rgba(0,217,255,.35);
+      box-shadow:0 8px 28px rgba(0,217,255,.18), inset 0 0 20px rgba(0,217,255,.12);
+      transition:.15s transform,.15s background;
+    }
+    .btn:hover{transform:translateY(-1px);background:linear-gradient(180deg,rgba(0,217,255,.28),rgba(0,217,255,.18))}
+    .btn.pink{background:linear-gradient(180deg,rgba(255,0,110,.18),rgba(255,0,110,.12));
+      border-color:rgba(255,0,110,.35);box-shadow:0 8px 28px rgba(255,0,110,.22), inset 0 0 20px rgba(255,0,110,.16)}
+    .centerMsg{
+      position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;text-align:center;
+      text-shadow:0 4px 30px rgba(0,0,0,.4);
+    }
+    .centerMsg h1{margin:0 0 8px 0;font-size:clamp(22px,4vw,44px);font-weight:900;letter-spacing:.5px}
+    .centerMsg p{margin:0;font-size:clamp(14px,2vw,18px);opacity:.9}
+    .hint{position:absolute;bottom:10px;left:12px;right:12px;text-align:center;font-size:12px;color:#d8f7ff;opacity:.8}
+    .footnote{margin-top:10px;font-size:12px;color:#d7e9ffcc}
+    .speedBar{
+      display:inline-grid;grid-template-columns:repeat(10,8px);gap:3px;align-items:end;margin-left:8px
+    }
+    .speedBar span{display:block;width:8px;height:8px;background:rgba(255,255,255,.28);border-radius:2px}
+    .speedBar span.filled{background:rgba(0,217,255,.95);box-shadow:0 0 12px rgba(0,217,255,.6)}
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="frame" id="wrap">
+      <canvas id="game"></canvas>
+      <div class="hud">
+        <div class="topbar">
+          <div class="pill">
+            <span>Ball speed</span>
+            <div class="speedBar" id="speedBar">
+              <!-- 10 bars filled via JS -->
+              <span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button class="btn" id="startBtn">START</button>
+            <button class="btn" id="pauseBtn" style="display:none">PAUSE</button>
+            <button class="btn pink" id="restartBtn" style="display:none">RESTART</button>
+          </div>
+        </div>
+        <div class="centerMsg" id="centerMsg" style="display:none">
+          <div>
+            <h1 id="bigMsg">NEON PING PONG</h1>
+            <p id="subMsg">Click START or press Space to play</p>
+          </div>
+        </div>
+        <div class="hint" id="hint">Controls: Mouse atau W/S / Arrow Keys • Tekan P untuk pause • Point sampai 11 (selisih 2)</div>
+      </div>
+    </div>
+    <div class="footnote">Tips: Pukulan miring (kena ujung paddle) memberi <em>spin</em> dan mengubah sudut. AI punya sedikit delay dan error—menantang tapi masih bisa dikalahkan.</div>
+  </div>
+
+  <script>
+  (() => {
+    // ===== Canvas / Sizing =====
+    const wrap = document.getElementById('wrap');
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    function resizeCanvas(){
+      const rect = wrap.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.floor(rect.width * dpr);
+      // keep 16:9 height based on actual element computed by CSS
+      canvas.height = Math.floor(rect.height * dpr);
+      canvas.style.width = rect.width + 'px';
+      canvas.style.height = rect.height + 'px';
+      if (state) { state.W = canvas.width; state.H = canvas.height; state.cfg = baseConfig(state.W, state.H); }
+    }
+    new ResizeObserver(resizeCanvas).observe(wrap);
+    window.addEventListener('orientationchange', resizeCanvas);
+    // initial prime sizing on load tick
+    setTimeout(resizeCanvas);
+
+    // ===== Audio (WebAudio minimal SFX) =====
+    const audio = { ctx: null };
+    function initAudio(){
+      if (!audio.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        try { audio.ctx = new AC(); } catch(e) { /* ignore */ }
+      }
+    }
+    function beep({ freq=440, type='sine', dur=0.06, gain=0.04 }={}){
+      if (!audio.ctx) return;
+      const t0 = audio.ctx.currentTime;
+      const o = audio.ctx.createOscillator();
+      const g = audio.ctx.createGain();
+      o.type = type; o.frequency.value = freq;
+      g.gain.value = gain;
+      o.connect(g); g.connect(audio.ctx.destination);
+      o.start();
+      o.stop(t0 + dur);
+    }
+    function sfx(kind){
+      initAudio();
+      if (!audio.ctx) return;
+      switch(kind){
+        case 'paddle': beep({freq:740,type:'square',dur:0.05,gain:0.05}); break;
+        case 'wall'  : beep({freq:520,type:'triangle',dur:0.04,gain:0.04}); break;
+        case 'point' : beep({freq:220,type:'sawtooth',dur:0.15,gain:0.06}); break;
+        case 'ambient': beep({freq:180,type:'sine',dur:0.4,gain:0.02}); break;
+      }
+    }
+
+    // ===== UI =====
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const restartBtn = document.getElementById('restartBtn');
+    const centerMsg = document.getElementById('centerMsg');
+    const bigMsg = document.getElementById('bigMsg');
+    const subMsg = document.getElementById('subMsg');
+    const speedBar = document.getElementById('speedBar').children;
+
+    startBtn.addEventListener('click', () => { initAudio(); startGame(); });
+    pauseBtn.addEventListener('click', () => { togglePause(); });
+    restartBtn.addEventListener('click', () => { restartGame(); });
+
+    // Keyboard shortcuts
+    const keys = { up:false, down:false, w:false, s:false };
+    window.addEventListener('keydown', e => {
+      const k = e.key.toLowerCase();
+      if (k==='arrowup') keys.up = true;
+      if (k==='arrowdown') keys.down = true;
+      if (k==='w') keys.w = true;
+      if (k==='s') keys.s = true;
+      if ((k===' ' || k==='enter') && !running) { startBtn.click(); }
+      if (k==='p' && running && !gameOver) { togglePause(); }
+    });
+    window.addEventListener('keyup', e => {
+      const k = e.key.toLowerCase();
+      if (k==='arrowup') keys.up = false;
+      if (k==='arrowdown') keys.down = false;
+      if (k==='w') keys.w = false;
+      if (k==='s') keys.s = false;
+    });
+
+    // Mouse / Touch -> target player Y
+    function pointerToCanvasY(clientY){
+      const r = canvas.getBoundingClientRect();
+      const ratio = canvas.height / r.height;
+      return (clientY - r.top) * ratio;
+    }
+    window.addEventListener('mousemove', e => {
+      if (!state) return;
+      state.playerTargetY = pointerToCanvasY(e.clientY);
+    });
+    window.addEventListener('touchmove', e => {
+      if (!state) return;
+      const t = e.touches[0];
+      state.playerTargetY = pointerToCanvasY(t.clientY);
+    }, {passive:true});
+
+    // ===== Game state / constants =====
+    let state = null, running = false, paused = false, gameOver = false;
+    let leftScore = 0, rightScore = 0, goalFlash = 0, winner = '';
+
+    function baseConfig(W,H){
+      const PADDLE_H = Math.max(70, H*0.18);
+      const PADDLE_W = Math.max(10, W*0.012);
+      const BALL_R = Math.max(6, Math.min(W,H)*0.014);
+      return { PADDLE_H, PADDLE_W, BALL_R };
+    }
+    function resetBall(dir = Math.random() < 0.5 ? -1 : 1){
+      const {W,H,cfg:{BALL_R}} = state;
+      const angle = (Math.random()*0.6 - 0.3) * Math.PI; // slight
+      const speed = Math.max(220, Math.min(W,H) * 0.7);
+      return {
+        x: W/2, y: H/2, vx: Math.cos(angle)*speed*dir, vy: Math.sin(angle)*speed,
+        r: BALL_R, speedMult:1, spin:0
+      };
+    }
+
+    function spawnParticles(x,y,type='paddle',count=16){
+      for (let i=0;i<count;i++){
+        const a = Math.random()*Math.PI*2;
+        const sp = (Math.random()*120)+40;
+        state.particles.push({
+          x,y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, life:0.35+Math.random()*0.25,
+          type, size:2+Math.random()*2
+        });
+      }
+    }
+
+    function setCenter(msg, sub=''){
+      centerMsg.style.display = 'grid';
+      bigMsg.textContent = msg;
+      subMsg.textContent = sub || '';
+    }
+    function clearCenter(){ centerMsg.style.display = 'none'; }
+
+    function updateSpeedBar(v){
+      const bars = Math.max(0, Math.min(10, Math.round(v)));
+      for (let i=0;i<10;i++){
+        if (i<bars) speedBar[i].classList.add('filled');
+        else speedBar[i].classList.remove('filled');
+      }
+    }
+
+    // ===== Start / Restart / Pause =====
+    function startGame(){
+      leftScore = 0; rightScore = 0; winner = ''; gameOver = false; paused = false;
+      running = true; startBtn.style.display='none'; pauseBtn.style.display='inline-block'; restartBtn.style.display='inline-block';
+      clearCenter(); goalFlash = 0;
+
+      state = {};
+      state.W = canvas.width; state.H = canvas.height; state.cfg = baseConfig(state.W,state.H);
+      state.tLast = performance.now(); state.timeScale = 1; state.slowTimer=0;
+      const {PADDLE_H,PADDLE_W} = state.cfg;
+      state.player = { x: 24, y: state.H/2 - PADDLE_H/2, vy:0 };
+      state.ai     = { x: state.W - 24 - PADDLE_W, y: state.H/2 - PADDLE_H/2, vy:0 };
+      state.ball = resetBall();
+      state.trail = [];
+      state.particles = [];
+      state.paddleGlow = { t:0, side:null };
+      // AI params
+      state.aiErr = 0.18;
+      state.aiReactDelay = 0.06;
+      state.aiTimer = 0;
+      state.aiTargetY = state.H/2;
+      loop();
+      sfx('ambient');
+    }
+    function restartGame(){
+      if (!state) return startGame();
+      leftScore=0; rightScore=0; winner=''; gameOver=false; paused=false; running=true;
+      clearCenter(); goalFlash=0;
+      state.tLast = performance.now(); state.timeScale=1; state.slowTimer=0;
+      const {W,H,cfg} = state;
+      state.player = { x: 24, y: H/2 - cfg.PADDLE_H/2, vy:0 };
+      state.ai     = { x: W - 24 - cfg.PADDLE_W, y: H/2 - cfg.PADDLE_H/2, vy:0 };
+      state.ball = resetBall();
+      state.trail = []; state.particles=[];
+    }
+    function togglePause(){
+      if (!running || gameOver) return;
+      paused = !paused;
+      if (paused){ setCenter('PAUSED'); pauseBtn.textContent='RESUME'; }
+      else { clearCenter(); pauseBtn.textContent='PAUSE'; state.tLast = performance.now(); }
+    }
+
+    // ===== Loop =====
+    function loop(){
+      if (!running) return;
+      const now = performance.now();
+      let dt = (now - state.tLast)/1000;
+      state.tLast = now;
+      dt = Math.min(dt, 1/20);
+
+      if (paused){ draw(true); requestAnimationFrame(loop); return; }
+
+      const effDt = dt * state.timeScale;
+      updatePhysics(effDt);
+      draw(false);
+
+      if (state.slowTimer>0){ state.slowTimer -= dt; if (state.slowTimer<=0) state.timeScale=1; }
+      requestAnimationFrame(loop);
+    }
+
+    // ===== Physics =====
+    function updatePhysics(dt){
+      const {W,H,cfg:{PADDLE_H,PADDLE_W},player,ai,ball} = state;
+
+      // Player controls (mouse target or keyboard)
+      const speed = H * 1.5;
+      const kb = (keys.up||keys.w ? -1 : 0) + (keys.down||keys.s ? 1 : 0);
+      let targetY = (typeof state.playerTargetY === 'number') ? state.playerTargetY - PADDLE_H/2 : player.y;
+      if (kb !== 0) targetY = player.y + kb * speed * dt;
+      const ease = 12; // smoothing
+      player.y += (targetY - player.y) * Math.min(1, ease*dt);
+      player.y = Math.max(0, Math.min(H - PADDLE_H, player.y));
+
+      // AI with reaction delay + error
+      state.aiTimer += dt;
+      const aiSpeed = H * (1.2 + 0.25 * ball.speedMult);
+      if (state.aiTimer >= state.aiReactDelay){
+        state.aiTimer = 0;
+        // Predict simple y when ball approaches AI
+        let px=ball.x, py=ball.y, vx=ball.vx, vy=ball.vy, r=ball.r;
+        for (let i=0;i<18;i++){
+          px += vx * (dt*0.5); py += vy * (dt*0.5);
+          if (py - r < 0 && vy < 0) vy = -vy;
+          if (py + r > H && vy > 0) vy = -vy;
+          if (px > W*0.5) break;
+        }
+        state.aiTargetY = py - PADDLE_H/2 + (Math.random()*2 - 1) * PADDLE_H * state.aiErr;
+      }
+      const dy = state.aiTargetY - ai.y;
+      const maxMove = aiSpeed * dt;
+      ai.y += Math.max(-maxMove, Math.min(maxMove, dy));
+      ai.y = Math.max(0, Math.min(H - PADDLE_H, ai.y));
+
+      // Ball acceleration + spin
+      const accel = 1 + 0.015;
+      ball.vx *= Math.pow(accel, dt);
+      ball.vy *= Math.pow(accel, dt);
+      ball.speedMult = Math.min(2.6, ball.speedMult + 0.08*dt);
+      ball.vy += ball.spin * 30 * dt;
+      ball.spin *= Math.max(0, 1 - 2.5*dt);
+
+      ball.x += ball.vx * dt;
+      ball.y += ball.vy * dt;
+
+      // Wall collisions
+      if (ball.y - ball.r < 0 && ball.vy < 0){
+        ball.y = ball.r; ball.vy *= -1; spawnParticles(ball.x, ball.y, 'wall', 12); sfx('wall');
+      }
+      if (ball.y + ball.r > H && ball.vy > 0){
+        ball.y = H - ball.r; ball.vy *= -1; spawnParticles(ball.x, ball.y, 'wall', 12); sfx('wall');
+      }
+
+      // Paddle collisions
+      function paddleHit(px,py,pw,ph){
+        return ball.x + ball.r > px && ball.x - ball.r < px+pw && ball.y + ball.r > py && ball.y - ball.r < py+ph;
+      }
+      const pRect = {x:player.x,y:player.y,w:PADDLE_W,h:PADDLE_H};
+      const aRect = {x:ai.x,y:ai.y,w:PADDLE_W,h:PADDLE_H};
+
+      let hit = false;
+      if (ball.vx < 0 && paddleHit(pRect.x,pRect.y,pRect.w,pRect.h)){
+        ball.x = pRect.x + pRect.w + ball.r;
+        ball.vx =  Math.abs(ball.vx) * 1.02;
+        const rel = (ball.y - (player.y + PADDLE_H/2)) / (PADDLE_H/2);
+        ball.vy += rel * 300;
+        ball.spin += rel * 2 + (player.y - (state.prevPlayerY ?? player.y)) * 0.02;
+        hit = true;
+      }
+      if (ball.vx > 0 && paddleHit(aRect.x,aRect.y,aRect.w,aRect.h)){
+        ball.x = aRect.x - ball.r;
+        ball.vx = -Math.abs(ball.vx) * 1.02;
+        const rel = (ball.y - (ai.y + PADDLE_H/2)) / (PADDLE_H/2);
+        ball.vy += rel * 300;
+        ball.spin += rel * 2 + (ai.y - (state.prevAiY ?? ai.y)) * 0.02;
+        hit = true;
+      }
+      state.prevPlayerY = player.y; state.prevAiY = ai.y;
+
+      if (hit){
+        spawnParticles(ball.x, ball.y, 'paddle', 24);
+        state.paddleGlow = { t:0.2, side: ball.vx>0 ? 'left' : 'right' };
+        sfx('paddle');
+      }
+
+      // Scoring
+      if (ball.x < -ball.r*2){ onPoint(false); return; }      // Right scores
+      if (ball.x > W + ball.r*2){ onPoint(true); return; }    // Left scores
+
+      // Trail
+      state.trail.push({x:ball.x,y:ball.y,r:ball.r});
+      if (state.trail.length > 24) state.trail.shift();
+
+      // Particles update
+      for (let i=state.particles.length-1;i>=0;i--){
+        const p = state.particles[i];
+        p.life -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.98; p.vy *= 0.98;
+        if (p.life <= 0) state.particles.splice(i,1);
+      }
+    }
+
+    function onPoint(leftScored){
+      sfx('point');
+      goalFlash = 0.18;
+      if (leftScored) leftScore++; else rightScore++;
+
+      // Slow motion brief
+      state.timeScale = 0.25; state.slowTimer = 0.35;
+
+      // Speed indicator based on |vx|
+      const speedVal = Math.max(0, Math.min(10, Math.round(Math.abs(state.ball.vx)/120)));
+      updateSpeedBar(speedVal);
+
+      // Check gameover (to 11, win by 2)
+      const ls = leftScore, rs = rightScore;
+      const lead = Math.abs(ls - rs), max = Math.max(ls, rs);
+      if (max >= 11 && lead >= 2){
+        winner = (ls>rs) ? 'PLAYER' : 'AI';
+        running = false; gameOver = true; paused = false;
+        pauseBtn.style.display='none'; startBtn.style.display='inline-block'; startBtn.textContent='PLAY AGAIN';
+        setCenter(`${winner} WINS`, 'Press START to play again');
+        return;
+      }
+      // serve to the side who conceded
+      state.ball = resetBall(leftScored ? 1 : -1);
+    }
+
+    // ===== Drawing =====
+    function draw(pausedOnly){
+      const {W,H,cfg,player,ai,ball} = state;
+
+      // Background gradient
+      const bg = ctx.createLinearGradient(0,0,0,H);
+      bg.addColorStop(0,'#1a1a2e'); bg.addColorStop(1,'#0f3460');
+      ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
+
+      // Subtle grid
+      ctx.save();
+      ctx.globalAlpha = 0.08; ctx.strokeStyle='#ffffff'; ctx.lineWidth = 1;
+      const step = Math.max(24, Math.min(W,H) * 0.05);
+      for (let x=step; x<W; x+=step){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+      for (let y=step; y<H; y+=step){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+      ctx.restore();
+
+      // Center dashed net
+      ctx.save();
+      ctx.strokeStyle='rgba(255,255,255,0.4)'; ctx.setLineDash([10,14]); ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(W/2,0); ctx.lineTo(W/2,H); ctx.stroke(); ctx.restore();
+
+      if (!pausedOnly){
+        // Trail
+        for (let i=0;i<state.trail.length;i++){
+          const t = i / state.trail.length;
+          const it = state.trail[i];
+          const alpha = 0.08 + t*0.22;
+          ctx.beginPath();
+          ctx.fillStyle = `rgba(255,0,110,${alpha})`;
+          ctx.shadowColor = '#ff006e'; ctx.shadowBlur = 20 * t;
+          ctx.arc(it.x, it.y, it.r * (0.9 + t*0.5), 0, Math.PI*2);
+          ctx.fill();
+        }
+
+        // Particles
+        state.particles.forEach(p=>{
+          const a = Math.max(0, Math.min(1, p.life/0.4));
+          const col = (p.type==='paddle') ? `rgba(0,217,255,${a})` : `rgba(255,255,255,${a})`;
+          ctx.beginPath(); ctx.fillStyle = col;
+          ctx.shadowColor = (p.type==='paddle') ? '#00d9ff' : '#ffffff'; ctx.shadowBlur = 18;
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI*2); ctx.fill();
+        });
+      }
+
+      // Paddles
+      drawPaddle(player.x, player.y, cfg.PADDLE_W, cfg.PADDLE_H, state.paddleGlow?.side==='left' && state.paddleGlow.t>0);
+      drawPaddle(ai.x, ai.y, cfg.PADDLE_W, cfg.PADDLE_H, state.paddleGlow?.side==='right' && state.paddleGlow.t>0);
+      if (state.paddleGlow) state.paddleGlow.t -= 1/60;
+
+      // Ball
+      ctx.save(); ctx.shadowColor='#ff006e'; ctx.shadowBlur=30; ctx.fillStyle='#ff006e';
+      ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI*2); ctx.fill(); ctx.restore();
+
+      // Score HUD
+      ctx.save();
+      const uiGlow = goalFlash>0 ? 30 : 0;
+      ctx.fillStyle='#ffffff'; ctx.textAlign='center';
+      ctx.shadowColor = goalFlash>0 ? '#ffffff' : 'transparent'; ctx.shadowBlur=uiGlow;
+      ctx.font = `bold ${Math.max(22, W*0.04)}px Inter, system-ui`;
+      ctx.fillText(`${leftScore} : ${rightScore}`, W/2, 56);
+      ctx.restore();
+
+      if (goalFlash>0){ ctx.save(); ctx.globalAlpha = Math.min(0.25, goalFlash*1.2); ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,W,H); ctx.restore(); goalFlash -= 1/60; }
+    }
+
+    function drawPaddle(x,y,w,h,glow=false){
+      ctx.save();
+      ctx.shadowColor = '#00d9ff'; ctx.shadowBlur = glow ? 40 : 16;
+      ctx.fillStyle = '#00d9ff';
+      if (ctx.roundRect) {
+        ctx.beginPath(); ctx.roundRect(x,y,w,h,10); ctx.fill();
+      } else {
+        // fallback
+        ctx.fillRect(x,y,w,h);
+      }
+      ctx.restore();
+    }
+
+    // Initial title screen
+    setCenter('NEON PING PONG','Click START or press Space to play');
+    updateSpeedBar(0);
+  })();
+  </script>
+</body>
+</html>
